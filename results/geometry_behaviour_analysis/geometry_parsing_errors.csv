@@ -1,0 +1,5 @@
+geometry_index,category,error
+274,Stairs,GEOSException('ParseException: Unexpected text after end of geometry')
+275,Stairs,GEOSException('ParseException: Unexpected text after end of geometry')
+276,Stairs,GEOSException('ParseException: Unexpected text after end of geometry')
+277,Stairs,GEOSException('ParseException: Unexpected text after end of geometry')
