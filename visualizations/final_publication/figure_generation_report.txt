@@ -1,0 +1,19 @@
+FINAL FIGURE GENERATION REPORT
+============================================================
+
+Generated PNG figures: 9
+  [OK] figure_01_methodology.png
+  [OK] figure_02_spatial_states.png
+  [OK] figure_03_temporal_evolution.png
+  [OK] figure_04_transition_matrix.png
+  [OK] figure_05_forecasting_performance.png
+  [OK] figure_06_loso_evaluation.png
+  [OK] figure_07_lead_time_distribution.png
+  [OK] supplementary_01_instability_map.png
+  [OK] supplementary_02_geometry_analysis.png
+
+Skipped/failed figures: 1
+  [CHECK] Supplementary S3: ValueError: Found sensitivity CSVs, but none contained a recognised variant and correlation column. Files: multiscale_ablation_results.csv, instability_sensitivity_by_sequence.csv, instability_sensitivity_summary.csv, hotspot_support_sensitivity.csv
+
+Output directory:
+D:\CV\visualizations\final_publication

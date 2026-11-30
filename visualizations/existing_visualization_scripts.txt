@@ -1,0 +1,660 @@
+
+==========================================================================================
+SCRIPT: plot_behaviour_states.py
+==========================================================================================
+
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
+INPUT = Path(
+    r"D:\CV\results\behaviour_discovery"
+    r"\collective_behaviour_clusters_temporal_1A.csv"
+)
+
+OUTPUT = Path(
+    r"D:\CV\results\spatial_analysis"
+    r"\behaviour_states_1A"
+)
+
+OUTPUT.mkdir(parents=True, exist_ok=True)
+
+FPS = 30
+TIME_WINDOW_SECONDS = 10
+
+# ============================================================
+# 2. LOAD AND VALIDATE DATA
+# ============================================================
+
+print("=" * 70)
+print("SPATIAL BEHAVIOUR-STATE VISUALISATION")
+print("=" * 70)
+
+df = pd.read_csv(INPUT)
+
+required = [
+    "frame",
+    "grid_x",
+    "grid_y",
+    "region_center_x",
+    "region_center_y",
+    "behaviour_cluster"
+]
+
+missing = [col for col in required if col not in df.columns]
+
+if missing:
+    raise ValueError(f"Missing columns: {missing}")
+
+df = df.dropna(subset=required).copy()
+
+df["frame"] = df["frame"].astype(int)
+df["behaviour_cluster"] = df["behaviour_cluster"].astype(int)
+
+if not set(df["behaviour_cluster"].unique()).issubset({0, 1}):
+    raise ValueError("Expected behaviour labels 0 and 1.")
+
+print("\nTotal observations:", len(df))
+print("Unique regions:", df[["grid_x", "grid_y"]].drop_duplicates().shape[0])
+print("Unique frames:", df["frame"].nunique())
+
+print("\nOverall behaviour distribution:")
+print(
+    df["behaviour_cluster"]
+    .value_counts(normalize=True)
+    .sort_index()
+    .mul(100)
+    .round(2)
+)
+
+# ============================================================
+# 3. AGGREGATE SPATIAL BEHAVIOUR
+# ============================================================
+
+spatial = (
+    df.groupby(["grid_x", "grid_y"])
+    .agg(
+        center_x=("region_center_x", "mean"),
+        center_y=("region_center_y", "mean"),
+        observations=("behaviour_cluster", "size"),
+        cluster_0_count=("behaviour_cluster", lambda x: (x == 0).sum()),
+        cluster_1_count=("behaviour_cluster", lambda x: (x == 1).sum()),
+        cluster_1_fraction=("behaviour_cluster", "mean")
+    )
+    .reset_index()
+)
+
+spatial["cluster_0_fraction"] = 1 - spatial["cluster_1_fraction"]
+
+spatial["dominant_state"] = np.where(
+    spatial["cluster_1_fraction"] >= 0.5,
+    1,
+    0
+)
+
+spatial_path = OUTPUT / "spatial_behaviour_summary.csv"
+spatial.to_csv(spatial_path, index=False)
+
+print("\nSpatial summary:")
+print(spatial.describe().round(3))
+
+# ============================================================
+# 4. PLOT 1: DOMINANT BEHAVIOUR STATE
+# ============================================================
+
+fig, ax = plt.subplots(figsize=(11, 7))
+
+scatter = ax.scatter(
+    spatial["center_x"],
+    spatial["center_y"],
+    c=spatial["dominant_state"],
+    cmap="coolwarm",
+    vmin=0,
+    vmax=1,
+    s=350,
+    marker="s",
+    edgecolors="black",
+    linewidths=0.5
+)
+
+cbar = plt.colorbar(scatter, ax=ax, ticks=[0, 1])
+cbar.ax.set_yticklabels([
+    "Cluster 0",
+    "Cluster 1"
+])
+
+ax.set_title(
+    "Dominant Crowd Behaviour State by Spatial Region"
+)
+
+ax.set_xlabel("Local X coordinate (m)")
+ax.set_ylabel("Local Y coordinate (m)")
+
+ax.set_aspect("equal", adjustable="box")
+ax.grid(alpha=0.25)
+
+plt.tight_layout()
+
+fig.savefig(
+    OUTPUT / "dominant_behaviour_state_map.png",
+    dpi=300
+)
+
+plt.close(fig)
+
+# ============================================================
+# 5. PLOT 2: CLUSTER 1 OCCURRENCE
+# ============================================================
+
+fig, ax = plt.subplots(figsize=(11, 7))
+
+scatter = ax.scatter(
+    spatial["center_x"],
+    spatial["center_y"],
+    c=spatial["cluster_1_fraction"],
+    cmap="magma",
+    vmin=0,
+    vmax=1,
+    s=350,
+    marker="s",
+    edgecolors="black",
+    linewidths=0.5
+)
+
+cbar = plt.colorbar(scatter, ax=ax)
+cbar.set_label("Fraction of Cluster 1 observations")
+
+ax.set_title(
+    "Spatial Frequency of Slower, Less-Aligned Behaviour"
+)
+
+ax.set_xlabel("Local X coordinate (m)")
+ax.set_ylabel("Local Y coordinate (m)")
+
+ax.set_aspect("equal", adjustable="box")
+ax.grid(alpha=0.25)
+
+plt.tight_layout()
+
+fig.savefig(
+    OUTPUT / "cluster_1_spatial_frequency.png",
+    dpi=300
+)
+
+plt.close(fig)
+
+# ============================================================
+# 6. PLOT 3: TEMPORAL BEHAVIOUR DISTRIBUTION
+# ============================================================
+
+first_frame = df["frame"].min()
+
+df["elapsed_seconds"] = (
+    df["frame"] - first_frame
+) / FPS
+
+df["time_window"] = (
+    df["elapsed_seconds"] // TIME_WINDOW_SECONDS
+).astype(int)
+
+temporal = (
+    df.groupby("time_window")
+    .agg(
+        observations=("behaviour_cluster", "size"),
+        cluster_1_fraction=("behaviour_cluster", "mean"),
+        mean_time=("elapsed_seconds", "mean")
+    )
+    .reset_index()
+)
+
+temporal["cluster_1_percentage"] = (
+    temporal["cluster_1_fraction"] * 100
+)
+
+temporal_path = OUTPUT / "temporal_behaviour_summary.csv"
+temporal.to_csv(temporal_path, index=False)
+
+fig, ax = plt.subplots(figsize=(12, 6))
+
+ax.plot(
+    temporal["mean_time"],
+    temporal["cluster_1_percentage"],
+    marker="o",
+    linewidth=2
+)
+
+ax.set_title(
+    "Temporal Evolution of Cluster 1 Behaviour"
+)
+
+ax.set_xlabel("Elapsed time from first observed frame (seconds)")
+ax.set_ylabel("Cluster 1 observations (%)")
+
+ax.set_ylim(0, 100)
+ax.grid(alpha=0.3)
+
+plt.tight_layout()
+
+fig.savefig(
+    OUTPUT / "temporal_behaviour_distribution.png",
+    dpi=300
+)
+
+plt.close(fig)
+
+# ============================================================
+# 7. PRINT RESULTS
+# ============================================================
+
+print("\nTemporal behaviour summary:")
+print(
+    temporal[
+        [
+            "mean_time",
+            "observations",
+            "cluster_1_percentage"
+        ]
+    ].round(2).to_string(index=False)
+)
+
+print("\nFiles generated:")
+for path in sorted(OUTPUT.iterdir()):
+    print(path)
+
+print("\nSPATIAL BEHAVIOUR ANALYSIS COMPLETED.")
+
+==========================================================================================
+SCRIPT: plot_regional_features.py
+==========================================================================================
+
+
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+INPUT_FILE = Path(
+    r"D:\CV\results\features\regional_features_1A.csv"
+)
+
+OUTPUT_DIR = Path(r"D:\CV\results\spatial_analysis")
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+OUTPUT_IMAGE = OUTPUT_DIR / "regional_feature_heatmaps_1A.png"
+
+GRID_SIZE = 1.0
+
+print("Loading regional features...")
+df = pd.read_csv(INPUT_FILE)
+
+total_frames = df["frame"].nunique()
+
+# Complete spatial grid, including unoccupied cells.
+x_values = np.sort(df["grid_x"].unique())
+y_values = np.sort(df["grid_y"].unique())
+
+grid_x = np.arange(x_values.min(), x_values.max() + 1)
+grid_y = np.arange(y_values.min(), y_values.max() + 1)
+
+# --------------------------------------------------
+# 1. Average density across ALL frames
+# Empty cells in a frame contribute zero.
+# --------------------------------------------------
+
+density = (
+    df.groupby(["grid_y", "grid_x"])["pedestrian_count"]
+    .sum()
+    / total_frames
+)
+
+density_map = density.unstack()
+
+density_map = density_map.reindex(
+    index=grid_y,
+    columns=grid_x,
+    fill_value=0
+).fillna(0)
+
+# --------------------------------------------------
+# 2. Average speed where pedestrians were observed
+# --------------------------------------------------
+
+speed_map = (
+    df.groupby(["grid_y", "grid_x"])["mean_speed"]
+    .mean()
+    .unstack()
+)
+
+speed_map = speed_map.reindex(
+    index=grid_y,
+    columns=grid_x
+)
+
+# --------------------------------------------------
+# 3. Regional flow coherence
+# Only include cells containing at least 2 pedestrians.
+# --------------------------------------------------
+
+multi = df[df["pedestrian_count"] >= 2].copy()
+
+coherence_map = (
+    multi.groupby(["grid_y", "grid_x"])[
+        "regional_flow_coherence"
+    ]
+    .mean()
+    .unstack()
+)
+
+coherence_map = coherence_map.reindex(
+    index=grid_y,
+    columns=grid_x
+)
+
+# Number of multi-pedestrian observations supporting
+# each coherence estimate.
+support_map = (
+    multi.groupby(["grid_y", "grid_x"])
+    .size()
+    .unstack()
+    .reindex(index=grid_y, columns=grid_x)
+    .fillna(0)
+)
+
+# --------------------------------------------------
+# 4. Plot heatmaps
+# --------------------------------------------------
+
+fig, axes = plt.subplots(1, 3, figsize=(19, 6))
+
+plots = [
+    (
+        density_map,
+        "Time-averaged observed density",
+        "Pedestrians / m²",
+        "viridis"
+    ),
+    (
+        speed_map,
+        "Mean pedestrian speed",
+        "Speed (m/s)",
+        "plasma"
+    ),
+    (
+        coherence_map,
+        "Regional flow coherence\n(2+ pedestrians only)",
+        "Coherence (0–1)",
+        "coolwarm"
+    )
+]
+
+for ax, (data, title, colorbar_label, cmap) in zip(
+    axes, plots
+):
+    image = ax.imshow(
+        data.to_numpy(),
+        origin="lower",
+        aspect="equal",
+        cmap=cmap,
+        interpolation="nearest"
+    )
+
+    ax.set_title(title)
+    ax.set_xlabel("Grid X index")
+    ax.set_ylabel("Grid Y index")
+
+    ax.set_xticks(range(len(data.columns)))
+    ax.set_xticklabels(data.columns)
+
+    ax.set_yticks(range(len(data.index)))
+    ax.set_yticklabels(data.index)
+
+    fig.colorbar(
+        image,
+        ax=ax,
+        label=colorbar_label,
+        fraction=0.046,
+        pad=0.04
+    )
+
+plt.suptitle(
+    "MADRAS TopView 1A: Regional Crowd Feature Maps",
+    fontsize=15
+)
+
+plt.tight_layout()
+plt.savefig(OUTPUT_IMAGE, dpi=300, bbox_inches="tight")
+plt.close()
+
+# --------------------------------------------------
+# 5. Report regional support
+# --------------------------------------------------
+
+print("\n========== VISUALIZATION SUMMARY ==========")
+
+print("Total frames:", total_frames)
+print("Grid dimensions:", len(grid_x), "x", len(grid_y))
+
+print(
+    "Regions with multi-pedestrian observations:",
+    len(multi[["grid_x", "grid_y"]].drop_duplicates())
+)
+
+print(
+    "Multi-pedestrian region-frame observations:",
+    len(multi)
+)
+
+print("\nCoherence support counts:")
+print(support_map.stack().describe())
+
+print("\nSaved visualization:")
+print(OUTPUT_IMAGE)
+
+print("\nRegional visualization completed.")
+
+==========================================================================================
+SCRIPT: plot_spatial_environment.py
+==========================================================================================
+
+
+from pathlib import Path
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from shapely import wkt
+from shapely.affinity import affine_transform
+from shapely.geometry import Polygon, MultiPolygon, Point
+
+DATA_DIR = Path(r"D:\CV\Data_Madras")
+
+TRAJECTORY_FILE = Path(
+    r"D:\CV\results\movement_analysis\analysis_ready_1A.csv"
+)
+
+GEOMETRY_FILE = DATA_DIR / "Geometry.csv"
+
+OUTPUT_DIR = Path(r"D:\CV\results\spatial_analysis")
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+OUTPUT_IMAGE = OUTPUT_DIR / "topview_1A_spatial_environment.png"
+
+# Transformation coefficients from the verified
+# local-to-RGF affine transformation.
+a = 0.985976219
+b = -0.166869696
+d = 0.166870879
+e = 0.985982553
+x_offset = 842502.290005
+y_offset = 6520336.659989
+
+# Shapely affine order:
+# [a, b, d, e, xoff, yoff]
+transform_params = [
+    a, b, d, e, x_offset, y_offset
+]
+
+print("Loading trajectories...")
+df = pd.read_csv(TRAJECTORY_FILE)
+
+valid = df[
+    df["valid_smoothed_position"].astype(bool)
+].copy()
+
+# Transform local smoothed coordinates into RGF-93.
+local_points = np.column_stack([
+    valid["smooth_x"].to_numpy(),
+    valid["smooth_y"].to_numpy()
+])
+
+global_points = np.column_stack([
+    a * local_points[:, 0] + b * local_points[:, 1] + x_offset,
+    d * local_points[:, 0] + e * local_points[:, 1] + y_offset
+])
+
+valid["global_x"] = global_points[:, 0]
+valid["global_y"] = global_points[:, 1]
+
+# Create trajectory observation area.
+trajectory_min_x = valid["global_x"].min()
+trajectory_max_x = valid["global_x"].max()
+trajectory_min_y = valid["global_y"].min()
+trajectory_max_y = valid["global_y"].max()
+
+trajectory_area = (
+    trajectory_min_x,
+    trajectory_max_x,
+    trajectory_min_y,
+    trajectory_max_y
+)
+
+print("\nTrajectory global bounds:")
+print(trajectory_area)
+
+print("\nLoading geometry...")
+geometry_df = pd.read_csv(GEOMETRY_FILE)
+
+fig, ax = plt.subplots(figsize=(14, 10))
+
+# Plot each geometry feature.
+geometry_summary = {}
+
+for _, row in geometry_df.iterrows():
+
+    category = str(row["Type"])
+
+    try:
+        geom = wkt.loads(row["WKT"])
+    except Exception:
+        continue
+
+    # Geometry is already in the projected coordinate system.
+    # Extract polygon boundaries for visualization.
+    geometries = []
+
+    if isinstance(geom, Polygon):
+        geometries = [geom]
+
+    elif isinstance(geom, MultiPolygon):
+        geometries = list(geom.geoms)
+
+    intersects = geom.intersects(
+        Point(
+            (trajectory_min_x + trajectory_max_x) / 2,
+            (trajectory_min_y + trajectory_max_y) / 2
+        )
+    )
+
+    # Count features whose bounding boxes overlap
+    # the pedestrian observation bounds.
+    bounds = geom.bounds
+
+    bbox_overlap = not (
+        bounds[2] < trajectory_min_x
+        or bounds[0] > trajectory_max_x
+        or bounds[3] < trajectory_min_y
+        or bounds[1] > trajectory_max_y
+    )
+
+    geometry_summary.setdefault(
+        category,
+        {"total": 0, "bbox_overlap": 0}
+    )
+
+    geometry_summary[category]["total"] += 1
+
+    if bbox_overlap:
+        geometry_summary[category]["bbox_overlap"] += 1
+
+    for polygon in geometries:
+
+        x, y = polygon.exterior.xy
+
+        if bbox_overlap:
+            ax.fill(
+                x, y,
+                alpha=0.65,
+                label=category if category not in ax.get_legend_handles_labels()[1] else None
+            )
+        else:
+            ax.plot(x, y, linewidth=0.5, alpha=0.25)
+
+# Plot trajectory positions.
+# Randomly sample observations to keep the figure readable.
+sample = valid.sample(
+    n=min(15000, len(valid)),
+    random_state=42
+)
+
+scatter = ax.scatter(
+    sample["global_x"],
+    sample["global_y"],
+    s=2,
+    alpha=0.35,
+    label="Pedestrian observations"
+)
+
+# Draw observation bounds.
+ax.set_xlim(
+    trajectory_min_x - 1,
+    trajectory_max_x + 1
+)
+
+ax.set_ylim(
+    trajectory_min_y - 1,
+    trajectory_max_y + 1
+)
+
+ax.set_aspect("equal", adjustable="box")
+ax.set_xlabel("RGF-93 X (metres)")
+ax.set_ylabel("RGF-93 Y (metres)")
+ax.set_title(
+    "MADRAS TopView 1A: Pedestrian Trajectories and Environment"
+)
+
+ax.grid(True, alpha=0.2)
+ax.legend(loc="best", fontsize=8)
+
+plt.tight_layout()
+plt.savefig(OUTPUT_IMAGE, dpi=300)
+plt.close()
+
+print("\n========== GEOMETRY SUMMARY ==========")
+
+for category, stats in geometry_summary.items():
+    print(
+        f"{category}: total={stats['total']}, "
+        f"bounding-box overlaps={stats['bbox_overlap']}"
+    )
+
+print("\nVisualization saved:")
+print(OUTPUT_IMAGE)
+
+print("\nSpatial visualization completed.")
